@@ -1,7 +1,7 @@
 ﻿namespace NTon.FEC.RaptorQ;
 
 /// <summary>
-/// Represents a RaptorQ factory that creates encoders and decoders.
+/// Represents a RaptorQ (RFC 6330) factory that creates encoders and decoders.
 /// The factory has a fixed symbol size.
 /// </summary>
 public class RaptorQ
