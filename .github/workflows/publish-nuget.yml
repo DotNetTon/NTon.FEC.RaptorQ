@@ -1,0 +1,78 @@
+name: Publish NuGet package
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Read package version
+        id: package
+        shell: bash
+        run: |
+          version="$(dotnet msbuild NTon.FEC.RaptorQ/NTon.FEC.RaptorQ.csproj -getProperty:Version)"
+          package_id="$(dotnet msbuild NTon.FEC.RaptorQ/NTon.FEC.RaptorQ.csproj -getProperty:PackageId)"
+          version="$(printf '%s' "$version" | tr -d '[:space:]')"
+          package_id="$(printf '%s' "$package_id" | tr -d '[:space:]')"
+
+          if [[ -z "$version" || -z "$package_id" ]]; then
+            echo "Package version or package ID is missing."
+            exit 1
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "package_id=$package_id" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether package version exists
+        id: nuget
+        shell: bash
+        env:
+          PACKAGE_ID: ${{ steps.package.outputs.package_id }}
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          normalized_id="$(printf '%s' "$PACKAGE_ID" | tr '[:upper:]' '[:lower:]')"
+          normalized_version="$(printf '%s' "$PACKAGE_VERSION" | tr '[:upper:]' '[:lower:]')"
+          url="https://api.nuget.org/v3-flatcontainer/$normalized_id/$normalized_version/$normalized_id.$normalized_version.nupkg"
+          status="$(curl -sS -o /dev/null -w '%{http_code}' "$url")"
+
+          if [[ "$status" == "200" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Package $PACKAGE_ID $PACKAGE_VERSION already exists on NuGet."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore
+        if: steps.nuget.outputs.exists != 'true'
+        run: dotnet restore NTon.FEC.RaptorQ/NTon.FEC.RaptorQ.csproj
+
+      - name: Pack
+        if: steps.nuget.outputs.exists != 'true'
+        run: dotnet pack NTon.FEC.RaptorQ/NTon.FEC.RaptorQ.csproj --configuration Release --no-restore --output ./artifacts
+
+      - name: NuGet login (OIDC)
+        if: steps.nuget.outputs.exists != 'true'
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Publish
+        if: steps.nuget.outputs.exists != 'true'
+        run: dotnet nuget push "./artifacts/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
